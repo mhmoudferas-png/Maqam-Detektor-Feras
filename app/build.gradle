@@ -36,6 +36,6 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'com.google.android.material:material:1.12.0'
 
-    // مكتبة TarsosDSP كاملة للأندرويد عبر JitPack
-    implementation 'com.github.AkshayChordiya:TarsosDSP-Android:master-SNAPSHOT'
+    // نسخة TarsosDSP الجاهزة للأندرويد من JitPack (مستقرة ومتاحة)
+    implementation 'com.github.axlecho:TarsosDSP:v3.0.0'
 }
