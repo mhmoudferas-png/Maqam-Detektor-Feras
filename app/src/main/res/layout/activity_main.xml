@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:background="#101418">
+
+    <TextView
+        android:id="@+id/tvMaqam"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="المقام: —"
+        android:textSize="28sp"
+        android:textStyle="bold"
+        android:textColor="#FFD166" />
+
+    <TextView
+        android:id="@+id/tvTonic"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="الطبقة (Tonic): —"
+        android:textSize="18sp"
+        android:textColor="#E0E0E0" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:text="السجل:"
+        android:textSize="16sp"
+        android:textColor="#90A4AE" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="8dp">
+
+        <TextView
+            android:id="@+id/tvHistory"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="—"
+            android:textSize="14sp"
+            android:textColor="#B0BEC5"
+            android:lineSpacingExtra="4dp" />
+    </ScrollView>
+</LinearLayout>
