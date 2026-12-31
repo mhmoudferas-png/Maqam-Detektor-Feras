@@ -1,19 +1,32 @@
 package com.example.maqamdetector
 
 import kotlin.math.abs
+import kotlin.math.log2
+import kotlin.math.roundToInt
 
 class MaqamAnalyzer {
 
-    private val musicalFreqs = floatArrayOf(
-        65.41f, 66.94f, 69.30f, 71.73f, 73.42f, 75.04f, 77.78f, 79.63f, 82.41f, 84.35f, 87.31f, 89.37f,
-        130.81f, 133.88f, 138.59f, 143.46f, 146.83f, 150.08f, 155.56f, 159.26f, 164.81f, 168.70f, 174.61f, 178.74f,
-        261.63f, 267.76f, 277.18f, 286.92f, 293.66f, 300.16f, 311.13f, 318.52f, 329.63f, 337.40f, 349.23f, 357.48f,
-        523.25f, 535.52f, 554.37f, 573.84f, 587.33f, 600.32f, 622.25f, 637.04f, 659.25f, 674.80f, 698.46f, 714.96f
-    )
-
     data class Family(val name: String, val intervals: IntArray, val tonic: Pair<Int, Int>, val priority: Int)
     data class SubMaqam(val family: String, val name: String, val intervals: IntArray, val tonic: Pair<Int, Int>, val priority: Int)
-    data class Result(val maqam: String, val tonic: String, val score: Int)
+    data class Result(val maqam: String, val tonic: String, val score: Int, val song: String)
+
+    private val pcNames = arrayOf(
+        "C","C+","C#","C#+","D","D+","D#","D#+",
+        "E","E+","F","F+","F#","F#+","G","G+",
+        "G#","G#+","A","A+","A#","A#+","B","B+"
+    )
+
+    private val songs = mapOf(
+        "Rast" to "يا مسهرني — أم كلثوم / يا مال الشام — فيروز",
+        "Bayat" to "أبعثلي جواب — صباح فخري / حب إيه — أم كلثوم",
+        "Hijaz" to "الحلوة دي — سيد درويش / نور العين — عمرو دياب",
+        "Sikah" to "علي طير وعلي — فيروز / أسابق الساعة — محمد عبده",
+        "Ajam" to "شايف البحر — فيروز / زوروني كل سنة — سيد درويش",
+        "Nahawand" to "ليلة وليلة — أم كلثوم / الناي — فيروز",
+        "Kurd" to "أمل حياتي — أم كلثوم / توبة — عبد الحليم حافظ",
+        "Saba" to "يا ليلة ما جاني الغالي — محمد رشدي / الأماكن — محمد عبده",
+        "Nawa Athar" to "تقسيم نوى أثر — عود / موشح أندلسي"
+    )
 
     private val families = listOf(
         Family("Rast", intArrayOf(0,4,7,10,14,18,21,24), 7 to 18, 12),
@@ -46,53 +59,80 @@ class MaqamAnalyzer {
         SubMaqam("Nawa Athar","Athar Kurd", intArrayOf(0,3,7,12,14,17,22,24), 12 to 17, 4)
     )
 
+    /** يحول التردد Hz إلى مؤشر ربع نغمة (24 خطوة/أوكتاف) انطلاقاً من C2=65.41 */
     fun freqToNoteIndex(freq: Float): Int {
-        var best = 0
-        var bestDiff = Float.MAX_VALUE
-        for (i in musicalFreqs.indices) {
-            val diff = abs(freq - musicalFreqs[i])
-            if (diff < bestDiff) { bestDiff = diff; best = i }
-        }
-        return best
+        val steps = 24.0 * log2(freq / 65.41)
+        return steps.roundToInt().coerceAtLeast(0)
     }
 
-    fun analyze(noteIndices: IntArray): Result {
-        val base = noteIndices[0]
-        val intervals = IntArray(noteIndices.size) { i -> noteIndices[i] - base }
+    fun notePc(index: Int): Int = ((index % 24) + 24) % 24
+
+    fun pcName(index: Int): String = pcNames[notePc(index)]
+
+    private data class Match(val score: Int, val tonicPc: Int)
+
+    fun analyzeSequence(seq: List<Int>): Result {
+        val pcs = ArrayList<Int>()
+        for (raw in seq) {
+            val pc = notePc(raw)
+            if (pcs.isEmpty() || pcs.last() != pc) pcs.add(pc)
+        }
+        if (pcs.size < 3) {
+            return Result("جمع نغمات...", "—", 999, "")
+        }
+        val recent = if (pcs.size > 10) pcs.takeLast(10) else pcs
 
         var bestScore = Int.MAX_VALUE
         var bestName = "غير معروف"
         var bestTonic = "—"
+        var bestFamily = ""
 
-        families.forEach { f ->
-            val score = scoreMatch(intervals, f.intervals)
-            if (score < bestScore) {
-                bestScore = score
-                bestName = f.name
-                bestTonic = tonicName(f.tonic)
+        fun consider(name: String, family: String, intervals: IntArray) {
+            val m = matchScale(recent, intervals)
+            if (m.score < bestScore) {
+                bestScore = m.score
+                bestName = name
+                bestFamily = family
+                bestTonic = pcNames[m.tonicPc]
             }
         }
 
-        subMaqams.forEach { s ->
-            val score = scoreMatch(intervals, s.intervals)
-            if (score < bestScore) {
-                bestScore = score
-                bestName = "${s.family} - ${s.name}"
-                bestTonic = tonicName(s.tonic)
-            }
+        families.forEach { consider(it.name, it.name, it.intervals) }
+        subMaqams.forEach { consider("${it.family} - ${it.name}", it.family, it.intervals) }
+
+        if (bestScore > 7 * recent.size) {
+            return Result("غير معروف", "—", bestScore, "")
         }
 
-        return Result(bestName, bestTonic, bestScore)
+        return Result(bestName, bestTonic, bestScore, songs[bestFamily] ?: "")
     }
 
-    private fun scoreMatch(a: IntArray, b: IntArray): Int {
-        var sum = 0
-        val n = minOf(a.size, b.size)
-        for (i in 0 until n) sum += abs(a[i] - b[i])
-        return sum
-    }
+    private fun matchScale(pcs: List<Int>, intervals: IntArray): Match {
+        val scale = intervals.map { notePc(it) }
+        val degrees = scale.take(7)
 
-    private fun tonicName(tonic: Pair<Int, Int>): String {
-        return "درجة ${tonic.first} (نصف تون ${tonic.second})"
+        var bestScore = Int.MAX_VALUE
+        var bestTonic = pcs[0]
+
+        val directions = listOf(pcs, pcs.reversed())
+        for ((dirIndex, seq) in directions.withIndex()) {
+            val rel = seq.map { ((it - seq[0]) % 24 + 24) % 24 }
+            for (shift in 0 until 7) {
+                var sum = 0
+                for (i in rel.indices) {
+                    val deg = (shift + i) % 7
+                    val exp = ((degrees[deg] - degrees[shift]) % 24 + 24) % 24
+                    var d = abs(rel[i] - exp)
+                    d = minOf(d, 24 - d)
+                    sum += d
+                }
+                if (dirIndex == 1) sum += 1 // أفضلية طفيفة للاتجاه الصاعد
+                if (sum < bestScore) {
+                    bestScore = sum
+                    bestTonic = ((seq[0] - degrees[shift]) % 24 + 24) % 24
+                }
+            }
+        }
+        return Match(bestScore, bestTonic)
     }
 }
