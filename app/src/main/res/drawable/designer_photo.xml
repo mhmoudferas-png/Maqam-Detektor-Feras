@@ -1,16 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="120dp"
-    android:height="120dp"
-    android:viewportWidth="120"
-    android:viewportHeight="120">
-    <path
-        android:fillColor="#263238"
-        android:pathData="M60,0A60,60 0,1 1,59.9 0Z" />
-    <path
-        android:fillColor="#FFD166"
-        android:pathData="M60,28A18,18 0,1 1,59.9 28Z" />
-    <path
-        android:fillColor="#FFD166"
-        android:pathData="M28,96C28,76 43,64 60,64C77,64 92,76 92,96Z" />
-</vector>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:gravity="center"
+    android:padding="20dp">
+
+    <ImageView
+        android:id="@+id/ivDesignerPhoto"
+        android:layout_width="160dp"
+        android:layout_height="200dp"
+        android:scaleType="centerCrop"
+        android:background="#263238"
+        android:contentDescription="صورة المصمم" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:text="تصميم أبو جمال ملك النشاز"
+        android:textSize="17sp"
+        android:textStyle="bold"
+        android:textColor="#FFD166" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="كاشف المقامات الموسيقية — إصدار 1.0"
+        android:textSize="13sp"
+        android:textColor="#B0BEC5" />
+</LinearLayout>
