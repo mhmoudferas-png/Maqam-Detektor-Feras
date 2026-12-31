@@ -121,7 +121,7 @@ class MainActivity : AppCompatActivity() {
         val handler = PitchDetectionHandler { result: PitchDetectionResult, event: AudioEvent ->
             val pitch = result.pitch
             val prob = result.probability
-            val rms = event.rms.toFloat()
+            val rms = event.rms
 
             val minRms = if (noiseLevel == 0) 0.0015f else 0.003f + noiseLevel * 0.0035f
             val minProb = if (noiseLevel == 0) 0.35f else 0.40f + noiseLevel * 0.045f
