@@ -1,194 +1,198 @@
 package com.example.maqamdetector
 
-import kotlin.math.abs
-import kotlin.math.log2
-import kotlin.math.roundToInt
+import android.Manifest
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.widget.Button
+import android.widget.ImageView
+import android.widget.ProgressBar
+import android.widget.SeekBar
+import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import be.tarsos.dsp.AudioDispatcher
+import be.tarsos.dsp.AudioEvent
+import be.tarsos.dsp.io.android.AudioDispatcherFactory
+import be.tarsos.dsp.pitch.PitchDetectionHandler
+import be.tarsos.dsp.pitch.PitchDetectionResult
+import be.tarsos.dsp.pitch.PitchProcessor
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-class MaqamAnalyzer {
+class MainActivity : AppCompatActivity() {
 
-    data class Family(val name: String, val intervals: IntArray, val tonic: Pair<Int, Int>, val priority: Int)
-    data class SubMaqam(val family: String, val name: String, val intervals: IntArray, val tonic: Pair<Int, Int>, val priority: Int)
+    private lateinit var tvMaqam: TextView
+    private lateinit var tvMatchPercent: TextView
+    private lateinit var matchBar: ProgressBar
+    private lateinit var tvTonic: TextView
+    private lateinit var tvSong: TextView
+    private lateinit var tvCapturedNotes: TextView
+    private lateinit var tvDebug: TextView
+    private lateinit var tvNoiseLabel: TextView
+    private lateinit var sbNoise: SeekBar
+    private lateinit var tvHistory: TextView
 
-    data class Quantized(
-        val pc: Int,
-        val step: Int,
-        val cents: Double,
-        val accuracy: Int,
-        val name: String
-    )
+    private lateinit var analyzer: MaqamAnalyzer
+    private var dispatcher: AudioDispatcher? = null
 
-    data class Result(
-        val maqam: String,
-        val tonic: String,
-        val matchPercent: Int,
-        val song: String
-    )
+    private val history = mutableListOf<String>()
+    private val captured = mutableListOf<MaqamAnalyzer.Quantized>()
+    private val lock = Any()
 
-    // أسماء النغمات الشرقية (24 خطوة في الأوكتاف = ربع تون)
-    private val pcNames = arrayOf(
-        "Do", "Do+½", "Do#", "Re-½", "Re", "Re+½", "Re#", "Mi-½",
-        "Mi", "Mi+½", "Fa", "Fa+½", "Fa#", "Sol-½", "Sol", "Sol+½",
-        "Sol#", "La-½", "La", "La+½", "La#", "Si-½", "Si", "Si+½"
-    )
+    private var noiseLevel = 2
+    private var lastMaqamLogged = ""
 
-    private val songs = mapOf(
-        "Rast" to "يا مسهرني — أم كلثوم / يا مال الشام — فيروز",
-        "Bayat" to "أبعثلي جواب — صباح فخري / حب إيه — أم كلثوم",
-        "Hijaz" to "الحلوة دي — سيد درويش / نور العين — عمرو دياب",
-        "Sikah" to "علي طير وعلي — فيروز / أسابق الساعة — محمد عبده",
-        "Ajam" to "شايف البحر — فيروز / زوروني كل سنة — سيد درويش",
-        "Nahawand" to "ليلة وليلة — أم كلثوم / الناي — فيروز",
-        "Kurd" to "أمل حياتي — أم كلثوم / توبة — عبد الحليم حافظ",
-        "Saba" to "يا ليلة ما جاني الغالي — محمد رشدي / الأماكن — محمد عبده",
-        "Nawa Athar" to "تقسيم نوى أثر — عود / موشح أندلسي"
-    )
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
 
-    private val families = listOf(
-        Family("Rast", intArrayOf(0,4,7,10,14,18,21,24), 7 to 18, 12),
-        Family("Bayat", intArrayOf(0,3,6,10,14,16,20,24), 3 to 16, 12),
-        Family("Hijaz", intArrayOf(0,2,8,10,14,16,22,24), 2 to 14, 10),
-        Family("Sikah", intArrayOf(0,3,7,10,14,16,20,24), 7 to 16, 10),
-        Family("Ajam", intArrayOf(0,4,8,10,14,18,22,24), 8 to 10, 15),
-        Family("Nahawand", intArrayOf(0,4,6,10,14,16,20,24), 6 to 10, 12),
-        Family("Kurd", intArrayOf(0,3,6,10,14,17,20,24), 3 to 17, 10),
-        Family("Saba", intArrayOf(0,2,5,10,14,18,22,24), 2 to 5, 10),
-        Family("Nawa Athar", intArrayOf(0,4,7,12,14,17,22,24), 12 to 17, 6)
-    )
+        tvMaqam = findViewById(R.id.tvMaqam)
+        tvMatchPercent = findViewById(R.id.tvMatchPercent)
+        matchBar = findViewById(R.id.matchBar)
+        tvTonic = findViewById(R.id.tvTonic)
+        tvSong = findViewById(R.id.tvSong)
+        tvCapturedNotes = findViewById(R.id.tvCapturedNotes)
+        tvDebug = findViewById(R.id.tvDebug)
+        tvNoiseLabel = findViewById(R.id.tvNoiseLabel)
+        sbNoise = findViewById(R.id.sbNoise)
+        tvHistory = findViewById(R.id.tvHistory)
 
-    private val subMaqams = listOf(
-        SubMaqam("Rast","Mahour", intArrayOf(0,4,8,10,14,18,22,24), 8 to 18, 7),
-        SubMaqam("Rast","Nagriz", intArrayOf(0,4,7,10,14,16,21,24), 7 to 16, 5),
-        SubMaqam("Rast","Nairuz", intArrayOf(0,4,7,11,14,18,22,24), 7 to 11, 4),
-        SubMaqam("Rast","Arazbar", intArrayOf(0,4,7,10,14,17,21,24), 7 to 17, 3),
-        SubMaqam("Bayat","Hoseni", intArrayOf(0,3,6,10,14,17,20,24), 3 to 17, 8),
-        SubMaqam("Bayat","Oshak", intArrayOf(0,3,6,10,14,16,20,24), 3 to 16, 8),
-        SubMaqam("Bayat","Asfahan", intArrayOf(0,3,6,10,14,17,20,24), 3 to 17, 6),
-        SubMaqam("Hijaz","Hijazkar", intArrayOf(0,2,8,11,14,16,22,24), 2 to 11, 8),
-        SubMaqam("Hijaz","Zanjaran", intArrayOf(0,2,8,10,14,16,22,24), 2 to 14, 5),
-        SubMaqam("Hijaz","Shahnaz", intArrayOf(0,2,8,10,14,18,22,24), 2 to 14, 5),
-        SubMaqam("Sikah","Huzam", intArrayOf(0,3,7,10,14,17,20,24), 7 to 17, 6),
-        SubMaqam("Ajam","Jiharkah", intArrayOf(0,4,8,11,14,18,22,24), 8 to 11, 8),
-        SubMaqam("Nahawand","Farahfaza", intArrayOf(0,4,6,10,14,16,20,24), 6 to 10, 6),
-        SubMaqam("Kurd","Hisar", intArrayOf(0,3,6,10,14,17,20,24), 3 to 17, 4),
-        SubMaqam("Saba","Isfahan", intArrayOf(0,2,6,10,14,16,22,24), 2 to 6, 5),
-        SubMaqam("Nawa Athar","Athar Kurd", intArrayOf(0,3,7,12,14,17,22,24), 12 to 17, 4)
-    )
+        analyzer = MaqamAnalyzer()
 
-    /** يحول التردد Hz إلى سنتات ثم لأقرب ربع تون (50 سنت لكل خطوة) */
-    fun quantize(freq: Float): Quantized {
-        val cents = 1200.0 * log2((freq / 65.41).toDouble())
-        val rawStep = cents / 50.0
-        val step = rawStep.roundToInt().coerceAtLeast(0)
-        val devCents = abs(rawStep - step) * 50.0 // أقصى انحراف 25 سنت
-        val accuracy = ((25.0 - devCents) / 25.0 * 100.0).coerceIn(0.0, 100.0).roundToInt()
-        val pc = step % 24
-        return Quantized(pc, step, cents, accuracy, pcNames[pc])
-    }
-
-    fun pcName(pc: Int): String = pcNames[((pc % 24) + 24) % 24]
-
-    private fun signedDiff(a: Int, b: Int): Int {
-        var d = (b - a) % 24
-        if (d > 12) d -= 24
-        if (d < -12) d += 24
-        return d
-    }
-
-    private fun cyclicDist(a: Int, b: Int): Int {
-        var d = abs(a - b) % 24
-        if (d > 12) d = 24 - d
-        return d
-    }
-
-    /** يقارن النغمات المتميزة الملتقطة بجداول المقامات ويعيد أفضل تطابق مع النسبة المئوية */
-    fun analyzeDistinct(pcs: List<Int>): Result {
-        if (pcs.size < 2) {
-            return Result("جمع النغمات...", "—", 0, "")
-        }
-
-        var bestPercent = -1
-        var bestMaqam = "غير معروف"
-        var bestFamily = ""
-        var bestTonicPc = pcs[0]
-        var bestIsSub = false
-
-        fun evaluate(name: String, family: String, scale: IntArray, isSub: Boolean) {
-            val (percent, tonicPc) = scoreScale(pcs, scale)
-            val better = when {
-                percent > bestPercent + 3 -> true
-                percent > bestPercent && (!bestIsSub || isSub) -> true
-                percent == bestPercent && !bestIsSub && isSub -> false
-                else -> false
+        sbNoise.max = 10
+        sbNoise.progress = noiseLevel
+        tvNoiseLabel.text = "إزالة التشويش: $noiseLevel"
+        sbNoise.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                noiseLevel = progress
+                tvNoiseLabel.text = "إزالة التشويش: $noiseLevel"
             }
-            if (better) {
-                bestPercent = percent
-                bestMaqam = name
-                bestFamily = family
-                bestTonicPc = tonicPc
-                bestIsSub = isSub
-            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        findViewById<Button>(R.id.btnReset).setOnClickListener {
+            synchronized(lock) { captured.clear() }
+            tvCapturedNotes.text = "النغمات الملتقطة: —"
+            tvMaqam.text = "المقام: —"
+            tvMatchPercent.text = "0%"
+            matchBar.progress = 0
+            tvTonic.text = "الطبقة (Tonic): —"
+            tvSong.text = ""
         }
 
-        families.forEach { evaluate(it.name, it.name, it.intervals, false) }
-        subMaqams.forEach { evaluate("${it.family} - ${it.name}", it.family, it.intervals, true) }
-
-        val percentClamped = bestPercent.coerceIn(0, 100)
-        val label = when {
-            pcs.size < 3 -> "جمع النغمات... ($percentClamped%)"
-            percentClamped < 35 -> "غير معروف"
-            else -> bestMaqam
+        findViewById<Button>(R.id.btnInfo).setOnClickListener {
+            val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_info, null)
+            val photo = dialogView.findViewById<ImageView>(R.id.ivDesignerPhoto)
+            photo.setImageResource(R.drawable.designer_photo)
+            AlertDialog.Builder(this)
+                .setTitle("معلومات البرنامج")
+                .setView(dialogView)
+                .setPositiveButton("إغلاق", null)
+                .show()
         }
-        val song = songs[bestFamily] ?: ""
-        return Result(label, pcNames[bestTonicPc], percentClamped, song)
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        } else {
+            startListening()
+        }
     }
 
-    private fun scoreScale(pcs: List<Int>, scale: IntArray): Pair<Int, Int> {
-        val degrees = scale.take(7)
-        val n = pcs.size
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startListening()
+        }
+    }
 
-        var bestScore = -1.0
-        var bestTonic = pcs[0]
+    private fun startListening() {
+        dispatcher = AudioDispatcherFactory.fromDefaultMicrophone(22050, 1024, 0)
 
-        // نجرب أن تكون أول نغمة ملتقطة في أي درجة من درجات السلم السبعة
-        for (d0 in 0..6) {
-            val tonic = ((pcs[0] - degrees[d0]) % 24 + 24) % 24
-            var sumErr = 0.0
-            var prevDeg = d0
-            var prevPc = pcs[0]
+        val handler = PitchDetectionHandler { result: PitchDetectionResult, event: AudioEvent ->
+            val pitch = result.pitch
+            val prob = result.probability
 
-            for (i in 0 until n) {
-                val rel = ((pcs[i] - tonic) % 24 + 24) % 24
-                var minErr = 99
-                var nearestDeg = 0
-                for (degIdx in 0..6) {
-                    val e = cyclicDist(rel, degrees[degIdx])
-                    if (e < minErr) {
-                        minErr = e
-                        nearestDeg = degIdx
+            // استخدام الخصائص الصحيحة من مكتبة TarsosDSP
+            val rms = event.rms.toFloat() // أو event.getRMS()
+
+            val minRms = if (noiseLevel == 0) 0.0015f else 0.003f + noiseLevel * 0.0035f
+            val minProb = if (noiseLevel == 0) 0.35f else 0.40f + noiseLevel * 0.045f
+
+            if (pitch in 65f..1300f && rms >= minRms && prob >= minProb) {
+                val q = analyzer.quantize(pitch)
+
+                val debug = String.format(
+                    Locale.US,
+                    "Hz: %.1f | Cents: %.0f | %s | دقة: %d%% | RMS: %.3f",
+                    pitch, q.cents, q.name, q.accuracy, rms
+                )
+                runOnUiThread { tvDebug.text = debug }
+
+                var changed = false
+                synchronized(lock) {
+                    if (captured.isEmpty() || captured.last().pc != q.pc) {
+                        captured.add(q)
+                        if (captured.size > 10) captured.removeAt(0)
+                        changed = true
                     }
                 }
-                sumErr += minErr
 
-                if (i > 0) {
-                    val actualDiff = signedDiff(prevPc, pcs[i])
-                    val expectedDiff = signedDiff(degrees[prevDeg], degrees[nearestDeg])
-                    // إذا كان الانتقال بين درجتين متجاورتين أو قفزة معقولة
-                    sumErr += abs(actualDiff - expectedDiff) * 1.2
+                if (changed) {
+                    val pcs = synchronized(lock) { captured.map { it.pc } }
+                    val res = analyzer.analyzeDistinct(pcs)
+                    runOnUiThread { updateUi(res) }
                 }
-                prevDeg = nearestDeg
-                prevPc = pcs[i]
-            }
-
-            val metrics = n + (n - 1) * 1.2
-            val avgErr = sumErr / metrics
-            var score = 100.0 - avgErr * 32.0
-            if (d0 == 0) score += 4.0 // أفضلية طفيفة للبدء من القرار
-            if (score > bestScore) {
-                bestScore = score
-                bestTonic = tonic
             }
         }
 
-        return bestScore.coerceIn(0.0, 100.0).roundToInt() to bestTonic
+        val processor = PitchProcessor(
+            PitchProcessor.PitchEstimationAlgorithm.FFT_YIN,
+            22050f, 1024, handler
+        )
+        dispatcher?.addAudioProcessor(processor)
+        Thread(dispatcher).start()
+    }
+
+    private fun updateUi(res: MaqamAnalyzer.Result) {
+        tvMaqam.text = "المقام: ${res.maqam}"
+        tvMatchPercent.text = "${res.matchPercent}%"
+        matchBar.progress = res.matchPercent
+
+        val color = when {
+            res.matchPercent < 50 -> Color.rgb(239, 83, 80)
+            res.matchPercent < 75 -> Color.rgb(255, 193, 7)
+            else -> Color.rgb(76, 175, 80)
+        }
+        matchBar.progressTintList = ColorStateList.valueOf(color)
+
+        tvTonic.text = "الطبقة (Tonic): ${res.tonic}"
+        tvSong.text = if (res.song.isNotEmpty()) "🎵 مثال: ${res.song}" else ""
+
+        val notesList = synchronized(lock) { captured.toList() }
+        val notesText = notesList.joinToString("  |  ") { "${it.name} ${it.accuracy}%" }
+        tvCapturedNotes.text = "النغمات الملتقطة: ${notesText.ifEmpty { "—" }}"
+
+        if (res.maqam != lastMaqamLogged && res.matchPercent >= 45 && !res.maqam.startsWith("جمع")) {
+            lastMaqamLogged = res.maqam
+            val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+            history.add(0, "$time — ${res.maqam} (${res.tonic}) [${res.matchPercent}%]")
+            if (history.size > 25) history.removeAt(history.size - 1)
+            tvHistory.text = history.joinToString("\n")
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        dispatcher?.stop()
     }
 }
