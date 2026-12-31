@@ -46,7 +46,20 @@ class MainActivity : AppCompatActivity() {
     private val lock = Any()
 
     private var noiseLevel = 2
-    private var lastMaqamLogged = ""
+
+    // حالة تثبيت النغمة (Debounce)
+    private var rawPc = -1
+    private var rawFrames = 0
+    private var rawAccSum = 0
+    private val STABLE_FRAMES = 4 // ~185ms
+
+    // حالة تثبيت المقام المعروض (Hysteresis)
+    private var lockedMaqam = ""
+    private var lockedTonic = "—"
+    private var lockedSong = ""
+    private var lockedPercent = 0
+    private var pendingMaqam = ""
+    private var pendingCount = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,13 +91,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         findViewById<Button>(R.id.btnReset).setOnClickListener {
-            synchronized(lock) { captured.clear() }
-            tvCapturedNotes.text = "النغمات الملتقطة: —"
-            tvMaqam.text = "المقام: —"
-            tvMatchPercent.text = "0%"
-            matchBar.progress = 0
-            tvTonic.text = "الطبقة (Tonic): —"
-            tvSong.text = ""
+            resetAnalysis()
         }
 
         findViewById<Button>(R.id.btnInfo).setOnClickListener {
@@ -104,6 +111,27 @@ class MainActivity : AppCompatActivity() {
         } else {
             startListening()
         }
+    }
+
+    private fun resetAnalysis() {
+        synchronized(lock) {
+            captured.clear()
+            rawPc = -1
+            rawFrames = 0
+            rawAccSum = 0
+            lockedMaqam = ""
+            lockedTonic = "—"
+            lockedSong = ""
+            lockedPercent = 0
+            pendingMaqam = ""
+            pendingCount = 0
+        }
+        tvCapturedNotes.text = "النغمات الملتقطة: —"
+        tvMaqam.text = "المقام: جمع الأبعاد..."
+        tvMatchPercent.text = "0%"
+        matchBar.progress = 0
+        tvTonic.text = "الطبقة (Tonic): —"
+        tvSong.text = ""
     }
 
     override fun onRequestPermissionsResult(
@@ -136,19 +164,37 @@ class MainActivity : AppCompatActivity() {
                 )
                 runOnUiThread { tvDebug.text = debug }
 
-                var changed = false
+                var committedNote: MaqamAnalyzer.Quantized? = null
+
                 synchronized(lock) {
-                    if (captured.isEmpty() || captured.last().pc != q.pc) {
-                        captured.add(q)
-                        if (captured.size > 10) captured.removeAt(0)
-                        changed = true
+                    if (q.pc == rawPc) {
+                        rawFrames++
+                        rawAccSum += q.accuracy
+                    } else {
+                        rawPc = q.pc
+                        rawFrames = 1
+                        rawAccSum = q.accuracy
+                    }
+
+                    val avgAcc = if (rawFrames > 0) rawAccSum / rawFrames else 0
+
+                    // نعتمد النغمة فقط إذا استقرت 4 إطارات وبدقة متوسطة مناسبة
+                    if (rawFrames >= STABLE_FRAMES && avgAcc >= 55) {
+                        val committed = q.copy(accuracy = avgAcc)
+                        if (captured.isEmpty() || captured.last().pc != committed.pc) {
+                            captured.add(committed)
+                            if (captured.size > 12) captured.removeAt(0)
+                            committedNote = committed
+                        }
+                        rawFrames = 0
+                        rawAccSum = 0
                     }
                 }
 
-                if (changed) {
-                    val pcs = synchronized(lock) { captured.map { it.pc } }
-                    val res = analyzer.analyzeDistinct(pcs)
-                    runOnUiThread { updateUi(res) }
+                if (committedNote != null) {
+                    val snapshot = synchronized(lock) { captured.toList() }
+                    val res = analyzer.analyzeSequence(snapshot)
+                    runOnUiThread { handleEvaluation(res, snapshot) }
                 }
             }
         }
@@ -161,32 +207,81 @@ class MainActivity : AppCompatActivity() {
         Thread(dispatcher).start()
     }
 
-    private fun updateUi(res: MaqamAnalyzer.Result) {
-        tvMaqam.text = "المقام: ${res.maqam}"
-        tvMatchPercent.text = "${res.matchPercent}%"
-        matchBar.progress = res.matchPercent
-
-        val color = when {
-            res.matchPercent < 50 -> Color.rgb(239, 83, 80)
-            res.matchPercent < 75 -> Color.rgb(255, 193, 7)
-            else -> Color.rgb(76, 175, 80)
-        }
-        matchBar.progressTintList = ColorStateList.valueOf(color)
-
-        tvTonic.text = "الطبقة (Tonic): ${res.tonic}"
-        tvSong.text = if (res.song.isNotEmpty()) "🎵 مثال: ${res.song}" else ""
-
-        val notesList = synchronized(lock) { captured.toList() }
-        val notesText = notesList.joinToString("  |  ") { "${it.name} ${it.accuracy}%" }
+    private fun handleEvaluation(res: MaqamAnalyzer.Result, snapshot: List<MaqamAnalyzer.Quantized>) {
+        // عرض النغمات الملتقطة دائماً
+        val notesText = snapshot.joinToString("  |  ") { "${it.name} ${it.accuracy}%" }
         tvCapturedNotes.text = "النغمات الملتقطة: ${notesText.ifEmpty { "—" }}"
 
-        if (res.maqam != lastMaqamLogged && res.matchPercent >= 45 && !res.maqam.startsWith("جمع")) {
-            lastMaqamLogged = res.maqam
+        if (!res.isCandidate) {
+            // لم تكتمل الأبعاد بعد: إن لم يكن هناك مقام مثبت، اعرض جمع الأبعاد
+            if (lockedMaqam.isEmpty()) {
+                tvMaqam.text = "المقام: جمع الأبعاد... (${snapshot.size}/4)"
+                tvMatchPercent.text = "${res.matchPercent}%"
+                matchBar.progress = res.matchPercent
+                setBarColor(res.matchPercent)
+            }
+            pendingMaqam = ""
+            pendingCount = 0
+            return
+        }
+
+        val candidate = res.maqam
+        var confirmedSwitch = false
+
+        synchronized(lock) {
+            if (candidate == lockedMaqam) {
+                // نفس المقام المثبت: حدّث نسبة التطابق فقط
+                lockedPercent = res.matchPercent
+                pendingMaqam = ""
+                pendingCount = 0
+            } else {
+                // مقام مختلف: نتحقق من تكرار التأكيد عبر النغمات الجديدة
+                if (candidate == pendingMaqam) {
+                    pendingCount++
+                } else {
+                    pendingMaqam = candidate
+                    pendingCount = 1
+                }
+
+                val required = if (lockedMaqam.isEmpty()) 2 else 2
+                if (pendingCount >= required && res.matchPercent >= 45) {
+                    lockedMaqam = candidate
+                    lockedTonic = res.tonic
+                    lockedSong = res.song
+                    lockedPercent = res.matchPercent
+                    pendingMaqam = ""
+                    pendingCount = 0
+                    confirmedSwitch = true
+                }
+            }
+        }
+
+        // تحديث الشاشة بناءً على المقام المثبت
+        if (lockedMaqam.isNotEmpty()) {
+            tvMaqam.text = "المقام: $lockedMaqam"
+            tvMatchPercent.text = "$lockedPercent%"
+            matchBar.progress = lockedPercent
+            setBarColor(lockedPercent)
+            tvTonic.text = "الطبقة (Tonic): $lockedTonic"
+            tvSong.text = if (lockedSong.isNotEmpty()) "🎵 مثال: $lockedSong" else ""
+        }
+
+        // السجل: يُضاف فقط عند تغيير مؤكد للمقام
+        if (confirmedSwitch) {
             val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-            history.add(0, "$time — ${res.maqam} (${res.tonic}) [${res.matchPercent}%]")
+            history.add(0, "$time — $lockedMaqam ($lockedTonic) [$lockedPercent%]")
             if (history.size > 25) history.removeAt(history.size - 1)
             tvHistory.text = history.joinToString("\n")
         }
+    }
+
+    private fun setBarColor(percent: Int) {
+        val color = when {
+            percent < 50 -> Color.rgb(239, 83, 80)
+            percent < 75 -> Color.rgb(255, 193, 7)
+            else -> Color.rgb(76, 175, 80)
+        }
+        matchBar.progressTintList = ColorStateList.valueOf(color)
     }
 
     override fun onDestroy() {
