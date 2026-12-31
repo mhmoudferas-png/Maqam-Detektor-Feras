@@ -22,11 +22,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvMaqam: TextView
     private lateinit var tvTonic: TextView
     private lateinit var tvHistory: TextView
+    private lateinit var tvDebug: TextView
+
     private lateinit var analyzer: MaqamAnalyzer
     private var dispatcher: AudioDispatcher? = null
 
     private val history = mutableListOf<String>()
-    private val noteBuffer = mutableListOf<Int>()
+    private val melodyBuffer = mutableListOf<Int>()
+    private val lock = Any()
+
+    private var candidateNote = -1
+    private var candidateStart = 0L
+    private var lastStableNote = -1
     private var lastMaqam = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,6 +43,7 @@ class MainActivity : AppCompatActivity() {
         tvMaqam = findViewById(R.id.tvMaqam)
         tvTonic = findViewById(R.id.tvTonic)
         tvHistory = findViewById(R.id.tvHistory)
+        tvDebug = findViewById(R.id.tvDebug)
         analyzer = MaqamAnalyzer()
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
@@ -46,7 +54,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 1 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             startListening()
@@ -58,15 +68,35 @@ class MainActivity : AppCompatActivity() {
 
         val handler = PitchDetectionHandler { result: PitchDetectionResult, _: AudioEvent ->
             val pitch = result.pitch
-            if (pitch > 60f && pitch < 800f) {
-                val noteIndex = analyzer.freqToNoteIndex(pitch)
-                synchronized(noteBuffer) {
-                    noteBuffer.add(noteIndex)
-                    if (noteBuffer.size > 8) noteBuffer.removeAt(0)
-                    if (noteBuffer.size == 8) {
-                        val res = analyzer.analyze(noteBuffer.toIntArray())
-                        runOnUiThread { updateUi(res) }
+            if (pitch in 60f..1600f) {
+                val idx = analyzer.freqToNoteIndex(pitch)
+                val now = System.currentTimeMillis()
+                var seqToAnalyze: List<Int>? = null
+
+                synchronized(lock) {
+                    if (idx != candidateNote) {
+                        candidateNote = idx
+                        candidateStart = now
+                    } else if (now - candidateStart >= 180 && idx != lastStableNote) {
+                        lastStableNote = idx
+                        melodyBuffer.add(idx)
+                        if (melodyBuffer.size > 12) melodyBuffer.removeAt(0)
+                        if (melodyBuffer.size >= 4) {
+                            seqToAnalyze = melodyBuffer.toList()
+                        }
                     }
+                }
+
+                val debugText = String.format(
+                    Locale.getDefault(),
+                    "Hz: %.1f | idx: %d | pc: %s",
+                    pitch, idx, analyzer.pcName(idx)
+                )
+                runOnUiThread { tvDebug.text = debugText }
+
+                seqToAnalyze?.let { seq ->
+                    val res = analyzer.analyzeSequence(seq)
+                    runOnUiThread { updateUi(res) }
                 }
             }
         }
@@ -81,9 +111,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateUi(res: MaqamAnalyzer.Result) {
         tvMaqam.text = "المقام: ${res.maqam}"
-        tvTonic.text = "الطبقة (Tonic): ${res.tonic}"
+        val tonicLine = if (res.song.isNotEmpty())
+            "الطبقة (Tonic): ${res.tonic}\n🎵 مثال: ${res.song}"
+        else
+            "الطبقة (Tonic): ${res.tonic}"
+        tvTonic.text = tonicLine
 
-        if (res.maqam != lastMaqam) {
+        if (res.maqam != lastMaqam && res.maqam != "جمع نغمات...") {
             lastMaqam = res.maqam
             val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
             history.add(0, "$time — ${res.maqam} (${res.tonic})")
