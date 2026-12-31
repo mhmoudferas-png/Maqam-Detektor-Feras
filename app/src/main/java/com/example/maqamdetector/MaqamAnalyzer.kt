@@ -8,12 +8,27 @@ class MaqamAnalyzer {
 
     data class Family(val name: String, val intervals: IntArray, val tonic: Pair<Int, Int>, val priority: Int)
     data class SubMaqam(val family: String, val name: String, val intervals: IntArray, val tonic: Pair<Int, Int>, val priority: Int)
-    data class Result(val maqam: String, val tonic: String, val score: Int, val song: String)
 
+    data class Quantized(
+        val pc: Int,
+        val step: Int,
+        val cents: Double,
+        val accuracy: Int,
+        val name: String
+    )
+
+    data class Result(
+        val maqam: String,
+        val tonic: String,
+        val matchPercent: Int,
+        val song: String
+    )
+
+    // أسماء النغمات الشرقية (24 خطوة في الأوكتاف = ربع تون)
     private val pcNames = arrayOf(
-        "C","C+","C#","C#+","D","D+","D#","D#+",
-        "E","E+","F","F+","F#","F#+","G","G+",
-        "G#","G#+","A","A+","A#","A#+","B","B+"
+        "Do", "Do+½", "Do#", "Re-½", "Re", "Re+½", "Re#", "Mi-½",
+        "Mi", "Mi+½", "Fa", "Fa+½", "Fa#", "Sol-½", "Sol", "Sol+½",
+        "Sol#", "La-½", "La", "La+½", "La#", "Si-½", "Si", "Si+½"
     )
 
     private val songs = mapOf(
@@ -59,80 +74,121 @@ class MaqamAnalyzer {
         SubMaqam("Nawa Athar","Athar Kurd", intArrayOf(0,3,7,12,14,17,22,24), 12 to 17, 4)
     )
 
-    /** يحول التردد Hz إلى مؤشر ربع نغمة (24 خطوة/أوكتاف) انطلاقاً من C2=65.41 */
-    fun freqToNoteIndex(freq: Float): Int {
-        val steps = 24.0 * log2(freq / 65.41)
-        return steps.roundToInt().coerceAtLeast(0)
+    /** يحول التردد Hz إلى سنتات ثم لأقرب ربع تون (50 سنت لكل خطوة) */
+    fun quantize(freq: Float): Quantized {
+        val cents = 1200.0 * log2((freq / 65.41).toDouble())
+        val rawStep = cents / 50.0
+        val step = rawStep.roundToInt().coerceAtLeast(0)
+        val devCents = abs(rawStep - step) * 50.0 // أقصى انحراف 25 سنت
+        val accuracy = ((25.0 - devCents) / 25.0 * 100.0).coerceIn(0.0, 100.0).roundToInt()
+        val pc = step % 24
+        return Quantized(pc, step, cents, accuracy, pcNames[pc])
     }
 
-    fun notePc(index: Int): Int = ((index % 24) + 24) % 24
+    fun pcName(pc: Int): String = pcNames[((pc % 24) + 24) % 24]
 
-    fun pcName(index: Int): String = pcNames[notePc(index)]
+    private fun signedDiff(a: Int, b: Int): Int {
+        var d = (b - a) % 24
+        if (d > 12) d -= 24
+        if (d < -12) d += 24
+        return d
+    }
 
-    private data class Match(val score: Int, val tonicPc: Int)
+    private fun cyclicDist(a: Int, b: Int): Int {
+        var d = abs(a - b) % 24
+        if (d > 12) d = 24 - d
+        return d
+    }
 
-    fun analyzeSequence(seq: List<Int>): Result {
-        val pcs = ArrayList<Int>()
-        for (raw in seq) {
-            val pc = notePc(raw)
-            if (pcs.isEmpty() || pcs.last() != pc) pcs.add(pc)
+    /** يقارن النغمات المتميزة الملتقطة بجداول المقامات ويعيد أفضل تطابق مع النسبة المئوية */
+    fun analyzeDistinct(pcs: List<Int>): Result {
+        if (pcs.size < 2) {
+            return Result("جمع النغمات...", "—", 0, "")
         }
-        if (pcs.size < 3) {
-            return Result("جمع نغمات...", "—", 999, "")
-        }
-        val recent = if (pcs.size > 10) pcs.takeLast(10) else pcs
 
-        var bestScore = Int.MAX_VALUE
-        var bestName = "غير معروف"
-        var bestTonic = "—"
+        var bestPercent = -1
+        var bestMaqam = "غير معروف"
         var bestFamily = ""
+        var bestTonicPc = pcs[0]
+        var bestIsSub = false
 
-        fun consider(name: String, family: String, intervals: IntArray) {
-            val m = matchScale(recent, intervals)
-            if (m.score < bestScore) {
-                bestScore = m.score
-                bestName = name
+        fun evaluate(name: String, family: String, scale: IntArray, isSub: Boolean) {
+            val (percent, tonicPc) = scoreScale(pcs, scale)
+            val better = when {
+                percent > bestPercent + 3 -> true
+                percent > bestPercent && (!bestIsSub || isSub) -> true
+                percent == bestPercent && !bestIsSub && isSub -> false
+                else -> false
+            }
+            if (better) {
+                bestPercent = percent
+                bestMaqam = name
                 bestFamily = family
-                bestTonic = pcNames[m.tonicPc]
+                bestTonicPc = tonicPc
+                bestIsSub = isSub
             }
         }
 
-        families.forEach { consider(it.name, it.name, it.intervals) }
-        subMaqams.forEach { consider("${it.family} - ${it.name}", it.family, it.intervals) }
+        families.forEach { evaluate(it.name, it.name, it.intervals, false) }
+        subMaqams.forEach { evaluate("${it.family} - ${it.name}", it.family, it.intervals, true) }
 
-        if (bestScore > 7 * recent.size) {
-            return Result("غير معروف", "—", bestScore, "")
+        val percentClamped = bestPercent.coerceIn(0, 100)
+        val label = when {
+            pcs.size < 3 -> "جمع النغمات... ($percentClamped%)"
+            percentClamped < 35 -> "غير معروف"
+            else -> bestMaqam
         }
-
-        return Result(bestName, bestTonic, bestScore, songs[bestFamily] ?: "")
+        val song = songs[bestFamily] ?: ""
+        return Result(label, pcNames[bestTonicPc], percentClamped, song)
     }
 
-    private fun matchScale(pcs: List<Int>, intervals: IntArray): Match {
-        val scale = intervals.map { notePc(it) }
+    private fun scoreScale(pcs: List<Int>, scale: IntArray): Pair<Int, Int> {
         val degrees = scale.take(7)
+        val n = pcs.size
 
-        var bestScore = Int.MAX_VALUE
+        var bestScore = -1.0
         var bestTonic = pcs[0]
 
-        val directions = listOf(pcs, pcs.reversed())
-        for ((dirIndex, seq) in directions.withIndex()) {
-            val rel = seq.map { ((it - seq[0]) % 24 + 24) % 24 }
-            for (shift in 0 until 7) {
-                var sum = 0
-                for (i in rel.indices) {
-                    val deg = (shift + i) % 7
-                    val exp = ((degrees[deg] - degrees[shift]) % 24 + 24) % 24
-                    var d = abs(rel[i] - exp)
-                    d = minOf(d, 24 - d)
-                    sum += d
+        // نجرب أن تكون أول نغمة ملتقطة في أي درجة من درجات السلم السبعة
+        for (d0 in 0..6) {
+            val tonic = ((pcs[0] - degrees[d0]) % 24 + 24) % 24
+            var sumErr = 0.0
+            var prevDeg = d0
+            var prevPc = pcs[0]
+
+            for (i in 0 until n) {
+                val rel = ((pcs[i] - tonic) % 24 + 24) % 24
+                var minErr = 99
+                var nearestDeg = 0
+                for (degIdx in 0..6) {
+                    val e = cyclicDist(rel, degrees[degIdx])
+                    if (e < minErr) {
+                        minErr = e
+                        nearestDeg = degIdx
+                    }
                 }
-                if (dirIndex == 1) sum += 1 // أفضلية طفيفة للاتجاه الصاعد
-                if (sum < bestScore) {
-                    bestScore = sum
-                    bestTonic = ((seq[0] - degrees[shift]) % 24 + 24) % 24
+                sumErr += minErr
+
+                if (i > 0) {
+                    val actualDiff = signedDiff(prevPc, pcs[i])
+                    val expectedDiff = signedDiff(degrees[prevDeg], degrees[nearestDeg])
+                    // إذا كان الانتقال بين درجتين متجاورتين أو قفزة معقولة
+                    sumErr += abs(actualDiff - expectedDiff) * 1.2
                 }
+                prevDeg = nearestDeg
+                prevPc = pcs[i]
+            }
+
+            val metrics = n + (n - 1) * 1.2
+            val avgErr = sumErr / metrics
+            var score = 100.0 - avgErr * 32.0
+            if (d0 == 0) score += 4.0 // أفضلية طفيفة للبدء من القرار
+            if (score > bestScore) {
+                bestScore = score
+                bestTonic = tonic
             }
         }
-        return Match(bestScore, bestTonic)
+
+        return bestScore.coerceIn(0.0, 100.0).roundToInt() to bestTonic
     }
 }
