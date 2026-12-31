@@ -3,17 +3,43 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="16dp"
+    android:padding="14dp"
     android:background="#101418">
 
-    <TextView
-        android:id="@+id/tvMaqam"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="المقام: —"
-        android:textSize="28sp"
-        android:textStyle="bold"
-        android:textColor="#FFD166" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/tvMaqam"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="المقام: —"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:textColor="#FFD166" />
+
+        <TextView
+            android:id="@+id/tvMatchPercent"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="0%"
+            android:textSize="20sp"
+            android:textStyle="bold"
+            android:textColor="#E0E0E0" />
+    </LinearLayout>
+
+    <ProgressBar
+        android:id="@+id/matchBar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="12dp"
+        android:layout_marginTop="6dp"
+        android:max="100"
+        android:progress="0" />
 
     <TextView
         android:id="@+id/tvTonic"
@@ -21,39 +47,111 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:text="الطبقة (Tonic): —"
-        android:textSize="17sp"
+        android:textSize="16sp"
         android:textColor="#E0E0E0" />
+
+    <TextView
+        android:id="@+id/tvSong"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text=""
+        android:textSize="14sp"
+        android:textColor="#80CBC4" />
+
+    <TextView
+        android:id="@+id/tvCapturedNotes"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="النغمات الملتقطة: —"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:textColor="#FFCC80" />
 
     <TextView
         android:id="@+id/tvDebug"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:text="Hz: — | idx: — | pc: —"
-        android:textSize="13sp"
-        android:textColor="#80CBC4" />
+        android:layout_marginTop="4dp"
+        android:text="Hz: — | Cents: — | —"
+        android:textSize="12sp"
+        android:textColor="#90A4AE" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/tvNoiseLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="إزالة التشويش: 2"
+            android:textSize="13sp"
+            android:textColor="#B0BEC5" />
+
+        <SeekBar
+            android:id="@+id/sbNoise"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:max="10" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnReset"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="مسح النغمات" />
+
+        <Button
+            android:id="@+id/btnInfo"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="معلومات البرنامج" />
+    </LinearLayout>
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="18dp"
+        android:layout_marginTop="8dp"
         android:text="السجل:"
-        android:textSize="16sp"
+        android:textSize="15sp"
         android:textColor="#90A4AE" />
 
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:layout_marginTop="6dp">
+        android:layout_marginTop="4dp">
 
         <TextView
             android:id="@+id/tvHistory"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="—"
-            android:textSize="14sp"
+            android:textSize="13sp"
             android:textColor="#B0BEC5"
-            android:lineSpacingExtra="4dp" />
+            android:lineSpacingExtra="3dp" />
     </ScrollView>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center"
+        android:text="تصميم أبو جمال ملك النشاز"
+        android:textSize="12sp"
+        android:textColor="#78909C" />
 </LinearLayout>
