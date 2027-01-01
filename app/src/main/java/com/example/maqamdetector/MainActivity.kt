@@ -24,6 +24,7 @@ import be.tarsos.dsp.pitch.PitchProcessor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
@@ -36,6 +37,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvDebug: TextView
     private lateinit var tvNoiseLabel: TextView
     private lateinit var sbNoise: SeekBar
+    private lateinit var tvSpeedLabel: TextView
+    private lateinit var sbSpeed: SeekBar
     private lateinit var tvHistory: TextView
 
     private lateinit var analyzer: MaqamAnalyzer
@@ -46,20 +49,52 @@ class MainActivity : AppCompatActivity() {
     private val lock = Any()
 
     private var noiseLevel = 2
+    private var speedLevel = 6 // 0 = بطيء ودقيق جداً، 10 = سريع جداً
 
-    // حالة تثبيت النغمة (Debounce)
     private var rawPc = -1
     private var rawFrames = 0
     private var rawAccSum = 0
-    private val STABLE_FRAMES = 4 // ~185ms
 
-    // حالة تثبيت المقام المعروض (Hysteresis)
     private var lockedMaqam = ""
     private var lockedTonic = "—"
     private var lockedSong = ""
     private var lockedPercent = 0
     private var pendingMaqam = ""
     private var pendingCount = 0
+
+    // دوال قراءة معايير السرعة
+    private fun getStableFrames(): Int = (6 - speedLevel * 0.5).roundToInt().coerceIn(1, 6)
+
+    private fun getMinNotes(): Int = when {
+        speedLevel <= 2 -> 5
+        speedLevel <= 4 -> 4
+        speedLevel <= 7 -> 3
+        else -> 2
+    }
+
+    private fun getConfirmCount(): Int = when {
+        speedLevel <= 3 -> 3
+        speedLevel <= 6 -> 2
+        else -> 1
+    }
+
+    private fun getMinAvgAccuracy(): Int = (70 - speedLevel * 3).coerceIn(35, 75)
+
+    private fun getWindowSize(): Int = when {
+        speedLevel <= 3 -> 12
+        speedLevel <= 7 -> 10
+        else -> 8
+    }
+
+    private fun resetPendingState() {
+        synchronized(lock) {
+            rawPc = -1
+            rawFrames = 0
+            rawAccSum = 0
+            pendingMaqam = ""
+            pendingCount = 0
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,10 +109,13 @@ class MainActivity : AppCompatActivity() {
         tvDebug = findViewById(R.id.tvDebug)
         tvNoiseLabel = findViewById(R.id.tvNoiseLabel)
         sbNoise = findViewById(R.id.sbNoise)
+        tvSpeedLabel = findViewById(R.id.tvSpeedLabel)
+        sbSpeed = findViewById(R.id.sbSpeed)
         tvHistory = findViewById(R.id.tvHistory)
 
         analyzer = MaqamAnalyzer()
 
+        // منزلق إزالة التشويش
         sbNoise.max = 10
         sbNoise.progress = noiseLevel
         tvNoiseLabel.text = "إزالة التشويش: $noiseLevel"
@@ -85,6 +123,20 @@ class MainActivity : AppCompatActivity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 noiseLevel = progress
                 tvNoiseLabel.text = "إزالة التشويش: $noiseLevel"
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        // منزلق سرعة التعرف
+        sbSpeed.max = 10
+        sbSpeed.progress = speedLevel
+        tvSpeedLabel.text = "سرعة التعرف: $speedLevel"
+        sbSpeed.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                speedLevel = progress
+                tvSpeedLabel.text = "سرعة التعرف: $speedLevel"
+                resetPendingState()
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
@@ -151,8 +203,9 @@ class MainActivity : AppCompatActivity() {
             val prob = result.probability
             val rms = event.rms
 
-            val minRms = if (noiseLevel == 0) 0.0015f else 0.003f + noiseLevel * 0.0035f
-            val minProb = if (noiseLevel == 0) 0.35f else 0.40f + noiseLevel * 0.045f
+            val minRms = if (noiseLevel == 0) 0.0010f else 0.0025f + noiseLevel * 0.0035f
+            val baseProb = 0.40f - speedLevel * 0.015f
+            val minProb = (baseProb + noiseLevel * 0.045f).coerceIn(0.20f, 0.90f)
 
             if (pitch in 65f..1300f && rms >= minRms && prob >= minProb) {
                 val q = analyzer.quantize(pitch)
@@ -165,6 +218,8 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread { tvDebug.text = debug }
 
                 var committedNote: MaqamAnalyzer.Quantized? = null
+                val stableFrames = getStableFrames()
+                val minAvgAcc = getMinAvgAccuracy()
 
                 synchronized(lock) {
                     if (q.pc == rawPc) {
@@ -178,12 +233,11 @@ class MainActivity : AppCompatActivity() {
 
                     val avgAcc = if (rawFrames > 0) rawAccSum / rawFrames else 0
 
-                    // نعتمد النغمة فقط إذا استقرت 4 إطارات وبدقة متوسطة مناسبة
-                    if (rawFrames >= STABLE_FRAMES && avgAcc >= 55) {
+                    if (rawFrames >= stableFrames && avgAcc >= minAvgAcc) {
                         val committed = q.copy(accuracy = avgAcc)
                         if (captured.isEmpty() || captured.last().pc != committed.pc) {
                             captured.add(committed)
-                            if (captured.size > 12) captured.removeAt(0)
+                            if (captured.size > 14) captured.removeAt(0)
                             committedNote = committed
                         }
                         rawFrames = 0
@@ -193,8 +247,10 @@ class MainActivity : AppCompatActivity() {
 
                 if (committedNote != null) {
                     val snapshot = synchronized(lock) { captured.toList() }
-                    val res = analyzer.analyzeSequence(snapshot)
-                    runOnUiThread { handleEvaluation(res, snapshot) }
+                    val minNotes = getMinNotes()
+                    val windowSize = getWindowSize()
+                    val res = analyzer.analyzeSequence(snapshot, minNotes, windowSize)
+                    runOnUiThread { handleEvaluation(res, snapshot, minNotes) }
                 }
             }
         }
@@ -207,15 +263,17 @@ class MainActivity : AppCompatActivity() {
         Thread(dispatcher).start()
     }
 
-    private fun handleEvaluation(res: MaqamAnalyzer.Result, snapshot: List<MaqamAnalyzer.Quantized>) {
-        // عرض النغمات الملتقطة دائماً
+    private fun handleEvaluation(
+        res: MaqamAnalyzer.Result,
+        snapshot: List<MaqamAnalyzer.Quantized>,
+        minNotes: Int
+    ) {
         val notesText = snapshot.joinToString("  |  ") { "${it.name} ${it.accuracy}%" }
         tvCapturedNotes.text = "النغمات الملتقطة: ${notesText.ifEmpty { "—" }}"
 
         if (!res.isCandidate) {
-            // لم تكتمل الأبعاد بعد: إن لم يكن هناك مقام مثبت، اعرض جمع الأبعاد
             if (lockedMaqam.isEmpty()) {
-                tvMaqam.text = "المقام: جمع الأبعاد... (${snapshot.size}/4)"
+                tvMaqam.text = "المقام: جمع الأبعاد... (${snapshot.size}/$minNotes)"
                 tvMatchPercent.text = "${res.matchPercent}%"
                 matchBar.progress = res.matchPercent
                 setBarColor(res.matchPercent)
@@ -227,15 +285,14 @@ class MainActivity : AppCompatActivity() {
 
         val candidate = res.maqam
         var confirmedSwitch = false
+        val required = getConfirmCount()
 
         synchronized(lock) {
             if (candidate == lockedMaqam) {
-                // نفس المقام المثبت: حدّث نسبة التطابق فقط
                 lockedPercent = res.matchPercent
                 pendingMaqam = ""
                 pendingCount = 0
             } else {
-                // مقام مختلف: نتحقق من تكرار التأكيد عبر النغمات الجديدة
                 if (candidate == pendingMaqam) {
                     pendingCount++
                 } else {
@@ -243,8 +300,7 @@ class MainActivity : AppCompatActivity() {
                     pendingCount = 1
                 }
 
-                val required = if (lockedMaqam.isEmpty()) 2 else 2
-                if (pendingCount >= required && res.matchPercent >= 45) {
+                if (pendingCount >= required && res.matchPercent >= 40) {
                     lockedMaqam = candidate
                     lockedTonic = res.tonic
                     lockedSong = res.song
@@ -256,7 +312,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // تحديث الشاشة بناءً على المقام المثبت
         if (lockedMaqam.isNotEmpty()) {
             tvMaqam.text = "المقام: $lockedMaqam"
             tvMatchPercent.text = "$lockedPercent%"
@@ -266,7 +321,6 @@ class MainActivity : AppCompatActivity() {
             tvSong.text = if (lockedSong.isNotEmpty()) "🎵 مثال: $lockedSong" else ""
         }
 
-        // السجل: يُضاف فقط عند تغيير مؤكد للمقام
         if (confirmedSwitch) {
             val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
             history.add(0, "$time — $lockedMaqam ($lockedTonic) [$lockedPercent%]")
