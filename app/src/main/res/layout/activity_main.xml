@@ -3,7 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="14dp"
+    android:padding="12dp"
     android:background="#101418">
 
     <LinearLayout
@@ -18,7 +18,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="المقام: —"
-            android:textSize="24sp"
+            android:textSize="22sp"
             android:textStyle="bold"
             android:textColor="#FFD166" />
 
@@ -27,7 +27,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="0%"
-            android:textSize="20sp"
+            android:textSize="19sp"
             android:textStyle="bold"
             android:textColor="#E0E0E0" />
     </LinearLayout>
@@ -36,8 +36,8 @@
         android:id="@+id/matchBar"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="12dp"
-        android:layout_marginTop="6dp"
+        android:layout_height="10dp"
+        android:layout_marginTop="4dp"
         android:max="100"
         android:progress="0" />
 
@@ -45,27 +45,27 @@
         android:id="@+id/tvTonic"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="6dp"
         android:text="الطبقة (Tonic): —"
-        android:textSize="16sp"
+        android:textSize="15sp"
         android:textColor="#E0E0E0" />
 
     <TextView
         android:id="@+id/tvSong"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="2dp"
         android:text=""
-        android:textSize="14sp"
+        android:textSize="13sp"
         android:textColor="#80CBC4" />
 
     <TextView
         android:id="@+id/tvCapturedNotes"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="6dp"
         android:text="النغمات الملتقطة: —"
-        android:textSize="14sp"
+        android:textSize="13sp"
         android:textStyle="bold"
         android:textColor="#FFCC80" />
 
@@ -73,15 +73,16 @@
         android:id="@+id/tvDebug"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="2dp"
         android:text="Hz: — | Cents: — | —"
-        android:textSize="12sp"
+        android:textSize="11sp"
         android:textColor="#90A4AE" />
 
+    <!-- منزلق إزالة التشويش -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="6dp"
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
@@ -90,11 +91,35 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="إزالة التشويش: 2"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textColor="#B0BEC5" />
 
         <SeekBar
             android:id="@+id/sbNoise"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:max="10" />
+    </LinearLayout>
+
+    <!-- منزلق سرعة التعرف -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/tvSpeedLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="سرعة التعرف: 6"
+            android:textSize="12sp"
+            android:textColor="#B0BEC5" />
+
+        <SeekBar
+            android:id="@+id/sbSpeed"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
@@ -125,23 +150,23 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="4dp"
         android:text="السجل:"
-        android:textSize="15sp"
+        android:textSize="14sp"
         android:textColor="#90A4AE" />
 
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:layout_marginTop="4dp">
+        android:layout_marginTop="2dp">
 
         <TextView
             android:id="@+id/tvHistory"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="—"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textColor="#B0BEC5"
             android:lineSpacingExtra="3dp" />
     </ScrollView>
@@ -149,9 +174,9 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="2dp"
         android:gravity="center"
         android:text="تصميم أبو جمال ملك النشاز"
-        android:textSize="12sp"
+        android:textSize="11sp"
         android:textColor="#78909C" />
 </LinearLayout>
