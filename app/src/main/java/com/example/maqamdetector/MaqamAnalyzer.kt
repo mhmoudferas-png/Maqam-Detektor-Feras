@@ -74,7 +74,6 @@ class MaqamAnalyzer {
         SubMaqam("Nawa Athar","Athar Kurd", intArrayOf(0,3,7,12,14,17,22,24), 12 to 17, 4)
     )
 
-    /** تحويل التردد إلى سنتات ثم تقريبه لأقرب ربع تون (50 سنت لكل خطوة) */
     fun quantize(freq: Float): Quantized {
         val cents = 1200.0 * log2((freq / 65.41).toDouble())
         val rawStep = cents / 50.0
@@ -98,12 +97,11 @@ class MaqamAnalyzer {
         return d
     }
 
-    /**
-     * يقارن الأبعاد (بالربع تون/السنتات) بين النغمات الملتقطة المتميزة
-     * وجداول المقامات. لا يعتبر النتيجة مقبولة قبل 4 نغمات مختلفة على الأقل.
-     */
-    fun analyzeSequence(notes: List<Quantized>): Result {
-        // نأخذ النغمات المتميزة فقط (نتجاهل التكرار المتتالي)
+    fun analyzeSequence(
+        notes: List<Quantized>,
+        minNotes: Int = 3,
+        maxWindow: Int = 10
+    ): Result {
         val distinct = mutableListOf<Quantized>()
         for (n in notes) {
             if (distinct.isEmpty() || distinct.last().pc != n.pc) {
@@ -111,12 +109,11 @@ class MaqamAnalyzer {
             }
         }
 
-        if (distinct.size < 4) {
+        if (distinct.size < minNotes) {
             return Result("جمع الأبعاد...", "—", 0, "", false)
         }
 
-        // نافذة آخر 10 نغمات متميزة
-        val window = if (distinct.size > 10) distinct.takeLast(10) else distinct
+        val window = if (distinct.size > maxWindow) distinct.takeLast(maxWindow) else distinct
         val steps = window.map { it.step }
         val pcs = window.map { it.pc }
 
@@ -146,7 +143,7 @@ class MaqamAnalyzer {
         subMaqams.forEach { evaluate("${it.family} - ${it.name}", it.family, it.intervals, true) }
 
         val percentClamped = bestPercent.coerceIn(0, 100)
-        val valid = percentClamped >= 45 && window.size >= 4
+        val valid = percentClamped >= 40 && window.size >= minNotes
         val label = if (valid) bestMaqam else "غير معروف"
         val song = if (valid) (songs[bestFamily] ?: "") else ""
 
@@ -160,7 +157,6 @@ class MaqamAnalyzer {
         var bestScore = -1.0
         var bestTonicPc = pcs[0]
 
-        // تجربة كل درجة من درجات السلم كقرار (Tonic)
         for (d0 in 0..6) {
             val tonicStepOffset = degrees[d0]
             val tonicPc = ((pcs[0] - tonicStepOffset) % 24 + 24) % 24
@@ -170,7 +166,6 @@ class MaqamAnalyzer {
             var prevStep = steps[0]
 
             for (i in 0 until n) {
-                // موقع النغمة نسبة إلى القرار بالربع تون
                 val rel = ((steps[i] - steps[0] + tonicStepOffset) % 24 + 24) % 24
                 var minErr = 99
                 var nearestDeg = 0
@@ -204,9 +199,8 @@ class MaqamAnalyzer {
             }
         }
 
-        // عقوبة بسيطة إذا كانت العينة قصيرة (4 نغمات) لتقليل التسرع
         if (n < 6) {
-            bestScore -= (6 - n) * 3.0
+            bestScore -= (6 - n) * 2.5
         }
 
         return bestScore.coerceIn(0.0, 100.0).roundToInt() to bestTonicPc
